@@ -29,6 +29,13 @@ LED_GPIOS = [
 BUTTON_KEY = os.environ.get("WHISPLAY_BUTTON_KEY", "z")
 POLL_SECONDS = float(os.environ.get("WHISPLAY_GPIO_POLL_SECONDS", "0.02"))
 STATE_FILE = Path(os.environ.get("WHISPLAY_GPIO_STATE_FILE", "/tmp/whisplay-plus-gpio-state.json"))
+REMINDER_STATE_FILE = Path(
+    os.environ.get("WHISPLAY_REMINDER_STATE_FILE", "/tmp/whisplay-reminder-state.json")
+)
+REMINDER_STALE_SECONDS = 120
+REMINDER_CHECK_SECONDS = 0.5
+REMINDER_BLINK_SECONDS = 0.25
+HEARTBEAT_SECONDS = 2.0
 
 _running = True
 
@@ -55,6 +62,16 @@ def _write_state(pressed: bool, ready: bool = True) -> None:
     tmp_file = STATE_FILE.with_suffix(".tmp")
     tmp_file.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
     tmp_file.replace(STATE_FILE)
+
+
+def reminder_pending(path: Path, now: float) -> bool:
+    """True while the calendar backend reports an undismissed reminder."""
+    try:
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+        updated_at = float(payload.get("updatedAt", 0))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+    return bool(payload.get("pending")) and now - updated_at <= REMINDER_STALE_SECONDS
 
 
 def _make_gpiozero_devices():
@@ -91,6 +108,8 @@ def main() -> int:
     pressed = False
     last_heartbeat = 0.0
     heartbeat_on = False
+    last_reminder_check = 0.0
+    reminder_active = False
 
     try:
         while _running:
@@ -107,7 +126,11 @@ def main() -> int:
 
             if not pressed:
                 now = time.monotonic()
-                if now - last_heartbeat >= 2.0:
+                if now - last_reminder_check >= REMINDER_CHECK_SECONDS:
+                    reminder_active = reminder_pending(REMINDER_STATE_FILE, time.time())
+                    last_reminder_check = now
+                interval = REMINDER_BLINK_SECONDS if reminder_active else HEARTBEAT_SECONDS
+                if now - last_heartbeat >= interval:
                     heartbeat_on = not heartbeat_on
                     _set_leds(leds, heartbeat_on)
                     _write_state(False)
