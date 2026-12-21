@@ -15,72 +15,23 @@
  */
 
 import React, { useState, useEffect } from "react"
-import TranslatorApp from "./TranslatorApp"
+import CalendarApp from "./CalendarApp"
 import SettingsOverlay from "./components/SettingsOverlay"
-import { testConnectionAPI } from "./utils/api"
 
-// App shell: owns the global config (keyboardMode and themeColor persist in
-// localStorage), the settings overlay, and applies the theme by overriding
-// the --bg-black CSS variable.
+// App shell: owns the persisted theme color, the settings overlay, and
+// applies the theme by overriding the --bg-black CSS variable.
 function App() {
-  // Global configuration
   const [config, setConfig] = useState({
-    endpointUrl: "http://localhost:9379/v1",
-    modelName: "gemma4-e2b",
-    apiKey: "",
-    keyboardMode: localStorage.getItem("keyboardMode") || "landscape",
-    useProxy: true,
-    enableTts: true,
-    visualizerBars: 16,
-    systemPrompt: "Translator mode",
     themeColor: localStorage.getItem("themeColor") || "#ffa500",
-    lane1Language: localStorage.getItem("lane1Language") || "zh",
-    lane2Language: localStorage.getItem("lane2Language") || "en",
   })
-
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
-
-  const testConnection = async () => {
-    try {
-      await testConnectionAPI(
-        config.endpointUrl,
-        config.useProxy,
-        config.apiKey,
-      )
-    } catch (err) {
-      // Ignored: API test failure
-    }
-  }
-
-  useEffect(() => {
-    testConnection()
-  }, [])
-
-  useEffect(() => {
-    localStorage.setItem("keyboardMode", config.keyboardMode)
-  }, [config.keyboardMode])
 
   useEffect(() => {
     if (config.themeColor) {
-      document.documentElement.style.setProperty('--bg-black', config.themeColor)
+      document.documentElement.style.setProperty("--bg-black", config.themeColor)
       localStorage.setItem("themeColor", config.themeColor)
     }
   }, [config.themeColor])
-
-  useEffect(() => {
-    localStorage.setItem("lane1Language", config.lane1Language)
-    localStorage.setItem("lane2Language", config.lane2Language)
-
-    fetch("/api/languages", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        languages: [config.lane1Language, config.lane2Language],
-      }),
-    }).catch((err) => {
-      console.debug("Language preparation unavailable:", err)
-    })
-  }, [config.lane1Language, config.lane2Language])
 
   return (
     <div className="app-container">
@@ -94,8 +45,8 @@ function App() {
         </button>
       </div>
 
-      <div style={{ height: '100%' }}>
-        <TranslatorApp config={config} setConfig={setConfig} />
+      <div style={{ height: "100%" }}>
+        <CalendarApp />
       </div>
 
       <SettingsOverlay
@@ -103,7 +54,6 @@ function App() {
         onClose={() => setIsSettingsOpen(false)}
         config={config}
         setConfig={setConfig}
-        onTestConnection={testConnection}
       />
     </div>
   )

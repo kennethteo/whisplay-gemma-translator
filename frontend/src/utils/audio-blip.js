@@ -15,8 +15,8 @@
  */
 
 // Tiny synthesized UI sounds (no audio assets) on a shared AudioContext:
-// "speaker" = person switch, "ping" = recording start,
-// default = language-rotation click.
+// "ping" = recording start, "reminder" = calendar reminder chime,
+// default = short click.
 let audioCtx = null
 
 export function playBlip(type = "language") {
@@ -58,8 +58,21 @@ export function playBlip(type = "language") {
 
     oscillator.start(now)
     oscillator.stop(now + 0.3)
+  } else if (type === "reminder") {
+    // Two-tone rising chime announcing a calendar reminder
+    oscillator.type = "sine"
+    oscillator.frequency.setValueAtTime(660, now)
+    oscillator.frequency.setValueAtTime(990, now + 0.18)
+
+    gainNode.gain.setValueAtTime(0, now)
+    gainNode.gain.linearRampToValueAtTime(0.15, now + 0.02)
+    gainNode.gain.setValueAtTime(0.15, now + 0.34)
+    gainNode.gain.exponentialRampToValueAtTime(0.001, now + 0.6)
+
+    oscillator.start(now)
+    oscillator.stop(now + 0.6)
   } else {
-    // Quick lower/clicking blip for language
+    // Quick lower/clicking blip
     oscillator.type = "sine"
     oscillator.frequency.setValueAtTime(400, now)
     oscillator.frequency.exponentialRampToValueAtTime(200, now + 0.05)
