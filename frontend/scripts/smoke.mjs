@@ -67,6 +67,12 @@ async function run() {
   const context = await browser.newContext({ viewport: { width: 480, height: 320 } })
   await context.grantPermissions(["microphone"], { origin: BASE })
   const page = await context.newPage()
+  // Slow the microphone down to Pi-like startup time so quick taps race it.
+  await page.addInitScript(() => {
+    const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+    navigator.mediaDevices.getUserMedia = (constraints) =>
+      new Promise((resolve) => setTimeout(resolve, 300)).then(() => original(constraints))
+  })
   page.on("pageerror", (err) => console.error("[pageerror]", err.message))
 
   const json = (route, body) =>
@@ -123,6 +129,19 @@ async function run() {
   assert(state.sttCalls === 1, `expected 1 STT call, got ${state.sttCalls}`)
   assert(state.askCalls[0]?.text === "what's on tomorrow", "ask was not sent the transcript")
 
+  // (b2) a quick tap released before the mic opens must not leave it stuck listening
+  await page.keyboard.down("z")
+  await page.waitForTimeout(100)
+  await page.keyboard.up("z")
+  await page.waitForTimeout(1000)
+  const tapPanel = await page.locator(".assistant-panel").getAttribute("class")
+  assert(!tapPanel.includes("listening"), `quick tap left the panel stuck: ${tapPanel}`)
+  await page.keyboard.down("z")
+  await page.waitForTimeout(800)
+  await page.keyboard.up("z")
+  await page.waitForTimeout(1500)
+  assert(state.sttCalls === 2, `press after a quick tap did not record (STT calls: ${state.sttCalls})`)
+
   // (c) reminder banner appears
   state.reminderOn = true
   await page.locator(".reminder-banner").getByText("Dentist").waitFor({ timeout: 12000 })
@@ -138,7 +157,7 @@ async function run() {
     `dismiss ids were ${JSON.stringify(state.dismissCalls[0])}`,
   )
   await page.waitForTimeout(1000)
-  assert(state.sttCalls === 1, `dismiss press started a recording (STT calls: ${state.sttCalls})`)
+  assert(state.sttCalls === 2, `dismiss press started a recording (STT calls: ${state.sttCalls})`)
 
   // (e) no horizontal overflow at 480x320, nor at 320x480
   for (const viewport of [{ width: 480, height: 320 }, { width: 320, height: 480 }]) {

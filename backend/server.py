@@ -37,6 +37,7 @@ from collections import OrderedDict
 from datetime import datetime
 
 from calendar_assistant import answer as answer_calendar_request
+from calendar_model import local_now
 from calendar_service import DEFAULT_TOKEN_PATH, CalendarService, calendar_ids_from_env
 from reminders import ReminderScheduler
 
@@ -347,6 +348,9 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
 
     def handle_proxy(self):
+        # The LiteRT conversation holds the user's spoken calendar requests.
+        if not self._allow_local_only():
+            return
         # Parse query parameter "url"
         parsed_path = urllib.parse.urlparse(self.path)
         query = urllib.parse.parse_qs(parsed_path.query)
@@ -733,7 +737,7 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
                 data = self._read_json()
                 text = data.get('text') if isinstance(data.get('text'), str) else ''
                 result = answer_calendar_request(
-                    text, datetime.now().astimezone(), llm_complete, CALENDAR_SERVICE, SCHEDULER
+                    text, local_now(), llm_complete, CALENDAR_SERVICE, SCHEDULER
                 )
                 print(f"[Calendar] {text!r} -> {result['reply']!r}", flush=True)
                 self._send_json(200, result)

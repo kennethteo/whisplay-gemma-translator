@@ -19,9 +19,11 @@ arithmetic happens here so the model never has to count days.
 """
 
 import json
+import os
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 DAY_KEYWORDS = {"today", "tomorrow", "next", "week"}
@@ -59,6 +61,25 @@ Request: put a two hour team lunch on tomorrow at noon
 {"action":"add","title":"team lunch","day":"tomorrow","time":"12:00","duration_min":120}
 Request: tell me a joke
 {"action":"unknown"}"""
+
+
+def local_zone():
+    """The device's time zone with its DST rules (not a fixed UTC offset)."""
+    name = os.environ.get("TZ", "").lstrip(":")
+    if name:
+        try:
+            return ZoneInfo(name)
+        except (ZoneInfoNotFoundError, ValueError):
+            pass
+    try:
+        with open("/etc/localtime", "rb") as handle:
+            return ZoneInfo.from_file(handle, key="localtime")
+    except (OSError, ValueError):
+        return datetime.now().astimezone().tzinfo
+
+
+def local_now() -> datetime:
+    return datetime.now(local_zone())
 
 
 @dataclass(frozen=True)

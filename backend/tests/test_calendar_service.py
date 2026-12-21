@@ -71,3 +71,47 @@ def test_http_error_raises_unavailable():
         svc.list_events(START, END)
     with pytest.raises(CalendarUnavailable):
         svc.create_event("x", START, 60)
+
+
+def test_event_times_follow_zone_rules_across_dst():
+    from zoneinfo import ZoneInfo
+
+    berlin = ZoneInfo("Europe/Berlin")
+    api = FakeApi({"primary": [timed("a", "after", "2027-03-29T07:00:00Z", "2027-03-29T08:00:00Z")]})
+    start = datetime(2027, 3, 26, 10, 0, tzinfo=berlin)
+    [event] = service(api).list_events(start, start + timedelta(days=5))
+    assert event.start.hour == 9 and event.start.utcoffset() == timedelta(hours=2)
+
+
+def test_api_calls_are_serialized_across_threads():
+    import threading
+    import time as _time
+
+    state = {"active": 0, "max": 0}
+    lock = threading.Lock()
+
+    class SlowCall:
+        def execute(self):
+            with lock:
+                state["active"] += 1
+                state["max"] = max(state["max"], state["active"])
+            _time.sleep(0.05)
+            with lock:
+                state["active"] -= 1
+            return {"items": []}
+
+    class SlowEvents:
+        def list(self, **kwargs):
+            return SlowCall()
+
+    class SlowApi:
+        def events(self):
+            return SlowEvents()
+
+    svc = service(SlowApi())
+    threads = [threading.Thread(target=svc.list_events, args=(START, END)) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert state["max"] == 1

@@ -60,6 +60,7 @@ class CalendarService:
         self._api_override = api
         self._api_cache = None
         self._lock = threading.Lock()
+        self._execute_lock = threading.Lock()
 
     def is_authorized(self) -> bool:
         return self._api_override is not None or self.token_path.exists()
@@ -94,8 +95,10 @@ class CalendarService:
             return self._api_cache
 
     def _execute(self, request):
+        # The cached client shares one httplib2 connection, which is not thread-safe.
         try:
-            return request.execute()
+            with self._execute_lock:
+                return request.execute()
         except RefreshError as exc:
             raise NotAuthorized(str(exc)) from exc
         except (HttpError, TransportError, OSError) as exc:

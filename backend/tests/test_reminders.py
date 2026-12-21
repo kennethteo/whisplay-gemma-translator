@@ -158,3 +158,37 @@ def test_run_forever_refreshes_and_ticks_until_stopped(tmp_path):
     sched.run_forever(stop)
     assert len(svc.calls) == 1
     assert [p["id"] for p in sched.pending()] == ["a"]
+
+
+def test_concurrent_refreshes_keep_the_newest_result(tmp_path):
+    import time as _time
+
+    old = [timed("old", "old", at(11))]
+    new = [timed("new", "new", at(11))]
+
+    class SlowThenFast:
+        def __init__(self):
+            self.calls = 0
+            self.lock = threading.Lock()
+
+        def is_authorized(self):
+            return True
+
+        def list_events(self, start, end):
+            with self.lock:
+                self.calls += 1
+                n = self.calls
+            if n == 1:
+                _time.sleep(0.2)
+                return old
+            return new
+
+    sched = ReminderScheduler(SlowThenFast(), state_path=tmp_path / "s.json", clock=Clock(at(10)))
+    first = threading.Thread(target=sched.refresh)
+    first.start()
+    _time.sleep(0.05)
+    second = threading.Thread(target=sched.refresh)
+    second.start()
+    first.join()
+    second.join()
+    assert [e["title"] for e in sched.agenda()["today"]] == ["new"]

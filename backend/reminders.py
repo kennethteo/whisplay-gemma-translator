@@ -26,6 +26,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from calendar_model import local_now
 from calendar_replies import event_dict, spoken_time
 from calendar_service import NotAuthorized
 
@@ -37,12 +38,8 @@ DEFAULT_STATE_PATH = Path(
 )
 
 
-def _local_now():
-    return datetime.now().astimezone()
-
-
 class ReminderScheduler:
-    def __init__(self, service, lead_minutes=10, state_path=DEFAULT_STATE_PATH, clock=_local_now):
+    def __init__(self, service, lead_minutes=10, state_path=DEFAULT_STATE_PATH, clock=local_now):
         self.service = service
         self.lead = timedelta(minutes=lead_minutes)
         self.state_path = Path(state_path)
@@ -55,8 +52,14 @@ class ReminderScheduler:
         self._announced = set()
         self._pending = []
         self._lock = threading.RLock()
+        # Serializes whole refreshes so an older result never replaces a newer one.
+        self._refresh_lock = threading.Lock()
 
     def refresh(self) -> None:
+        with self._refresh_lock:
+            self._refresh()
+
+    def _refresh(self) -> None:
         now = self.clock()
         end = now + timedelta(hours=CACHE_HOURS)
         try:

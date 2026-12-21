@@ -93,3 +93,38 @@ def test_user_message_has_date_and_weekday():
     assert "Friday 2026-12-25 10:00" in msg
     assert "UTC+08:00" in msg
     assert msg.endswith("Request: what's on")
+
+
+# --- DST (review fix): wall-clock times must follow the zone's rules ---
+from zoneinfo import ZoneInfo  # noqa: E402
+
+BERLIN = ZoneInfo("Europe/Berlin")
+BERLIN_FRIDAY = datetime(2027, 3, 26, 10, 0, tzinfo=BERLIN)  # DST starts Sun 2027-03-28
+
+
+def test_add_across_dst_keeps_wall_clock():
+    start = resolve_add_start("monday", "09:00", BERLIN_FRIDAY)
+    assert (start.hour, start.minute) == (9, 0)
+    assert start.utcoffset() == timedelta(hours=2)
+
+
+def test_weekday_roll_across_dst_keeps_wall_clock():
+    start = resolve_add_start("friday", "09:00", BERLIN_FRIDAY)
+    assert start.date() == date(2027, 4, 2)
+    assert start.utcoffset() == timedelta(hours=2) and start.hour == 9
+
+
+def test_range_across_dst_uses_local_midnight():
+    start, end = resolve_range("monday", None, BERLIN_FRIDAY)
+    assert start.utcoffset() == timedelta(hours=2) and start.hour == 0
+    assert end.hour == 0 and end.date() == date(2027, 3, 30)
+
+
+def test_local_now_uses_zone_rules(monkeypatch):
+    from calendar_model import local_now
+
+    monkeypatch.setenv("TZ", "Europe/Berlin")
+    now = local_now()
+    assert isinstance(now.tzinfo, ZoneInfo)
+    assert now.replace(month=1, day=15).utcoffset() == timedelta(hours=1)
+    assert now.replace(month=7, day=15).utcoffset() == timedelta(hours=2)

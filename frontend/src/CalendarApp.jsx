@@ -52,6 +52,9 @@ function CalendarApp() {
   const seenReminderIdsRef = useRef(new Set())
   const repeatTimerRef = useRef(null)
   const pressConsumedRef = useRef(false)
+  // The mic can take a moment to open; a release during that wait is remembered.
+  const startingRef = useRef(false)
+  const releasedWhileStartingRef = useRef(false)
   const phaseRef = useRef(phase)
   const activeRemindersRef = useRef(activeReminders)
   phaseRef.current = phase
@@ -193,22 +196,38 @@ function CalendarApp() {
       return
     }
     pressConsumedRef.current = false
+    startingRef.current = true
+    releasedWhileStartingRef.current = false
+    // Mark the phase synchronously so a queued reminder can't start speaking
+    // (and be recorded) while the mic opens.
+    phaseRef.current = "listening"
+    setPhase("listening")
+    setTranscript("")
+    setReply("Listening…")
     speakerRef.current.stop()
     const ok = await startRecording()
-    if (ok) {
-      playBlip("ping")
-      setTranscript("")
-      setReply("Listening…")
-      setPhase("listening")
-    } else {
-      pressConsumedRef.current = true
+    startingRef.current = false
+    if (!ok) {
       setPhase("idle")
+      return
     }
-  }, [dismissActive, startRecording])
+    if (releasedWhileStartingRef.current) {
+      releasedWhileStartingRef.current = false
+      await stopRecording()
+      setReply("Hold the button while you speak.")
+      setPhase("idle")
+      return
+    }
+    playBlip("ping")
+  }, [dismissActive, startRecording, stopRecording])
 
   const pressEnd = useCallback(async () => {
     if (pressConsumedRef.current) {
       pressConsumedRef.current = false
+      return
+    }
+    if (startingRef.current) {
+      releasedWhileStartingRef.current = true
       return
     }
     const audio = await stopRecording()
