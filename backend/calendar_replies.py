@@ -75,3 +75,15 @@ def describe_events(events, label: str, now: datetime) -> str:
 
 def describe_created(event) -> str:
     return f"Added {event.title}, {absolute_date(event.start.date())} at {spoken_time(event.start)}."
+
+
+def event_dict(event) -> dict:
+    """JSON shape the kiosk UI renders."""
+    return {
+        "id": event.id,
+        "title": event.title,
+        "start": event.start.isoformat(),
+        "end": event.end.isoformat(),
+        "allDay": event.all_day,
+        "time": "All day" if event.all_day else spoken_time(event.start),
+    }
