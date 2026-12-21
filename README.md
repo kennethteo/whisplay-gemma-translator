@@ -1,19 +1,16 @@
-# Gemma Translator
+# Gemma Calendar Assistant
 
 > **Raspberry Pi 5 + Whisplay Plus + PiSugar 3 Plus** · [Hardware and software installation guide](WHISPLAY-PLUS-SETUP.md)
 
-<img width="960" height="540" src="https://storage.googleapis.com/experiments-uploads/gemma-translator/gemma-translator.gif" />
-
-This repo was built with the assistance of [Google Antigravity](https://antigravity.google/) and includes code to run an on-device, fully offline voice translator powered by [Gemma 4](https://ai.google.dev/gemma/docs/core) and [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-lm). This project features a web frontend optimized for small handheld displays (e.g., 480x320) and a Python API server (`http.server`) that communicates with Gemma. Text-to-speech is powered by [Moonshine](https://github.com/moonshine-ai/moonshine).
-
-https://github.com/user-attachments/assets/343072ce-dc78-44a7-a783-99312845cabe
+A small desk or doorway device that keeps you on top of your Google Calendar. It shows what's next, answers spoken questions about your schedule, adds events by voice, and announces upcoming events on its own. It is adapted from the on-device Gemma Translator, built with the assistance of [Google Antigravity](https://antigravity.google/) and powered by [Gemma 4](https://ai.google.dev/gemma/docs/core) and [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-lm). Speech-to-text and text-to-speech use [Moonshine](https://github.com/moonshine-ai/moonshine).
 
 ## Features
 
-- **On-Device Inference**: Uses LiteRT-LM to run the `gemma4-e2b` model entirely locally. No internet required after setup.
-- **Voice Interface**: Captures microphone audio, processes it, and sends it to the local model.
-- **Optimized UI**: Retro-terminal styling custom-built for small hardware screens (like Raspberry Pi displays).
-- **Unified Startup**: One script to launch the LLM server, the Python API, and the React frontend.
+- **Agenda at a glance**: The screen shows the clock, your next event in large type, and the rest of today's events.
+- **Ask by voice**: Hold the button and say "what's on tomorrow?", "what's next?" or "am I free Friday afternoon?". The answer is shown and read aloud.
+- **Add by voice**: "Add dentist Friday at 3pm" creates the event on your Google Calendar, then reads back the exact date and time it used ("Added dentist, Friday December 26 at 3 PM").
+- **Reminders**: About 10 minutes before a timed event, the device chimes, speaks the event and blinks the LED until you press the button. If you don't, it repeats once after 2 minutes.
+- **On-device speech and language model**: Speech recognition, Gemma and speech synthesis run locally on the Pi. Only calendar data uses the network. Reminders keep working from cached events through short Wi-Fi outages.
 
 ## Prerequisites
 
@@ -50,6 +47,32 @@ https://github.com/user-attachments/assets/343072ce-dc78-44a7-a783-99312845cabe
    ./download_model.sh
    ```
 
+4. **Connect Google Calendar** (see [below](#connect-google-calendar))
+
+## Connect Google Calendar
+
+The assistant uses your own Google Cloud project to sign in to your calendar. Google's sign-in for TVs and other limited-input devices doesn't allow Calendar access, so you sign in once with a browser instead.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project and enable the **Google Calendar API**.
+2. Configure the **OAuth consent screen** (Google Auth Platform): user type **External**, and add your Google account as a test user.
+3. Under **Audience**, choose **Publish app**. Apps left in *Testing* get sign-ins that expire after 7 days, which would make you re-connect every week. For personal use you don't need verification: you'll see an "unverified app" warning when you sign in, which you can accept for your own project.
+4. Create an **OAuth client ID** of type **Desktop app**, download its JSON, and save it on the Pi as `~/.config/whisplay-calendar/credentials.json`.
+5. Sign in, either:
+   - on the Pi's desktop: `venv/bin/python backend/calendar_auth.py` (a browser opens), or
+   - from your computer over SSH: `ssh -L 8080:localhost:8080 <user>@<pi-address>`, then run `venv/bin/python backend/calendar_auth.py --no-browser` on the Pi and open the printed URL on your computer.
+6. Restart the assistant (`sudo systemctl restart gemma-translator.service`, or rerun `./start.sh`).
+
+The token is saved to `~/.config/whisplay-calendar/token.json` (readable only by you). Until it exists, the screen shows "Not connected — run calendar_auth.py".
+
+Optional settings (environment variables for the service):
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `CALENDAR_IDS` | `primary` | Comma-separated calendar IDs to show. New events go to the first one. |
+| `REMINDER_LEAD_MINUTES` | `10` | How many minutes before an event to announce it. |
+
+All-day events are shown on the agenda but are not announced.
+
 ## Running the Application
 
 Start all services (LiteRT-LM, the Python API server, and the Vite Web UI) in development mode:
@@ -67,20 +90,20 @@ The application will be accessible at:
 - **Web UI (Prod) / API server**: `http://localhost:3000`
 - **LiteRT-LM**: `http://localhost:9379`
 
-### Warm-model and streaming behavior
+### Warm-model behavior
 
 At startup, `backend/litert_session_server.py` loads Gemma and creates one
-persistent translator conversation with its system prompt already in the KV
-cache. The browser receives token SSE events through the streaming `/proxy`,
-updates the translation on every delta, and sends completed clauses to the TTS
-queue while the rest of the response is still being generated. The Python API
-also loads the default Chinese and English STT/TTS models before it begins
-accepting requests.
+persistent conversation with the calendar system prompt already in the KV
+cache. Gemma only turns each spoken request into a small JSON action; dates,
+times and the spoken replies are worked out in Python
+(`backend/calendar_model.py`, `backend/calendar_replies.py`). The Python API
+loads the English STT/TTS models before it begins accepting requests and
+refreshes upcoming events from Google every 5 minutes.
 
 The main Raspberry Pi tuning variables are:
 
 ```bash
-TRANSLATOR_PRELOAD_LANGUAGES=zh,en
+TRANSLATOR_PRELOAD_LANGUAGES=en
 TRANSLATOR_SPEECH_MODEL_CACHE_SIZE=2
 LITERT_MAX_NUM_TOKENS=4096
 LITERT_RESET_AT_TOKENS=3200
@@ -92,13 +115,13 @@ to prevent an unbounded KV cache.
 ### Accessing the UI from another device
 
 The Web UI listens on all network interfaces by default. Connect a phone,
-tablet, or computer to the same local network as the translator, find the
-translator's IP address, and open:
+tablet, or computer to the same local network as the device, find the
+device's IP address, and open:
 
-- **Production / appliance deployment:** `http://<translator-ip>:3000`
-- **Development mode:** `http://<translator-ip>:5173`
+- **Production / appliance deployment:** `http://<device-ip>:3000`
+- **Development mode:** `http://<device-ip>:5173`
 
-For example, if the translator's address is `192.168.1.42`, open
+For example, if the device's address is `192.168.1.42`, open
 `http://192.168.1.42:3000`. On Raspberry Pi OS, the address can be found with
 `hostname -I`.
 
@@ -108,6 +131,9 @@ The bind address and ports can be overridden when needed:
 TRANSLATOR_HOST=0.0.0.0 TRANSLATOR_PORT=3000 ./start.sh --prod
 TRANSLATOR_WEB_PORT=5173 ./start.sh
 ```
+
+Calendar data is served only to the browser on the device itself: from another
+device the page loads, but the agenda, voice requests and reminders are refused.
 
 Set `TRANSLATOR_HOST=127.0.0.1` to disable LAN access. This feature is intended
 for trusted local networks; it does not expose the service through a router or
@@ -126,8 +152,8 @@ For Whisplay Plus hardware, follow the [Raspberry Pi 5 + Whisplay Plus + PiSugar
 
 ## Project Structure
 
-- `frontend/` - React (Vite) web frontend (`index.html`, `src/`, styles, and Vite configuration).
-- `backend/` - Python API server for Moonshine STT/TTS and the persistent LiteRT-LM translator service.
+- `frontend/` - React (Vite) web frontend (`index.html`, `src/`, styles, and Vite configuration). `npm run build && npm run smoke` runs a headless UI smoke test.
+- `backend/` - Python API server for Moonshine STT/TTS, the Google Calendar integration and reminder scheduler, and the persistent LiteRT-LM service. Tests live in `backend/tests/` (`pip install -r backend/requirements-dev.txt`, then `cd backend && python -m pytest tests`).
 - `deploy/` - Parameterizable systemd service unit template (`gemma-translator.service`).
 - `stl/` - STL files for 3D printing the hardware case.
 - `setup.sh` - Automates Python virtual environment creation and dependency installation.
@@ -135,58 +161,15 @@ For Whisplay Plus hardware, follow the [Raspberry Pi 5 + Whisplay Plus + PiSugar
 - `start.sh` - Multi-process launcher supporting `--prod` and development modes.
 - `deploy-pi.sh` - One-command Raspberry Pi automated deployment script.
 
-## Keyboard Shortcuts
+## Controls
 
-The Gemma Translator supports **two keyboard modes**. Switch between them anytime from the **Settings panel → "Keyboard Mode"** dropdown. The choice is remembered across restarts (stored in the browser's `localStorage` under the key `keyboardMode`).
-
-The app has two lanes (two people facing each other on the kiosk):
-- **Lane 1 / Person 1** — the left/top lane.
-- **Lane 2 / Person 2** — the right/bottom lane.
-
-Each lane has a rotating language "revolver" and records speech, which is transcribed (Moonshine STT), translated (Gemma), and spoken back in the other lane's language (moonshine-voice TTS).
-
-### Landscape Mode (default) — "active person"
-One lane is the **active person** at a time. The active lane is framed with **corner brackets on all four corners**. You drive everything from a single set of keys and switch focus with Space.
-
-| Key | Action | Description |
-| :--- | :--- | :--- |
-| **Spacebar** | Switch active person | Toggles the active lane (Person 1 ⇄ Person 2). Disabled while recording. |
-| **Z** | Record (push-to-talk) | Hold to record the **active** person; release to transcribe & translate. |
-| **← Left Arrow** | Previous language | Rotates the **active** person's language backward. |
-| **→ Right Arrow** | Next language | Rotates the **active** person's language forward. |
-
-Notes:
-- The active lane shows four-corner brackets; while it is recording, the brackets invert to black along with the lane's color reversal.
-- Best for one-handed / single-operator use.
-
-### Vertical Mode — "two-hand" (original mapping)
-Each lane has its **own dedicated keys** — there is no active-person concept and **no bracket highlight**. Both people can be controlled independently.
-
-| Key | Action | Description |
-| :--- | :--- | :--- |
-| **Z** | Record — Person 1 (push-to-talk) | Hold to record Lane 1; release to transcribe & translate. |
-| **X** | Record — Person 2 (push-to-talk) | Hold to record Lane 2; release to transcribe & translate. |
-| **← Left Arrow** | Previous language — Person 1 | Rotates Lane 1's language backward. |
-| **→ Right Arrow** | Next language — Person 1 | Rotates Lane 1's language forward. |
-| **− Minus** (`_`) | Previous language — Person 2 | Rotates Lane 2's language backward. |
-| **+ Plus** (`=`) | Next language — Person 2 | Rotates Lane 2's language forward. |
-
-Notes:
-- No corner-bracket selection highlight in this mode.
-- Best for two operators, each handling their own side.
-
-### Common behavior (both modes)
-- **Input focus guard:** all shortcuts are ignored while focus is on a configuration field (`<input>`, `<textarea>`, or `<select>`) — e.g. when editing the API endpoint or settings.
-- **Recording lock:** language rotation is blocked while a recording is in progress.
-- **Keyboard-driven:** recording and language rotation are keyboard-only in the current build; on-screen touch controls are not enabled.
-
-### Switching modes
-Open **Settings (⚙)** → **Keyboard Mode** → choose **Landscape** or **Vertical**. The change takes effect immediately and persists on the device.
-
-| Setting value | Mode |
+| Control | Action |
 | :--- | :--- |
-| `landscape` | Active-person scheme (Space / Z / ← →) — default |
-| `vertical` | Two-hand scheme (Z / X / ← → / − +) |
+| **Hold the Whisplay button** or **hold Z** | Record a question or an "add" request; release to send it. |
+| **Press the button** or **Z** while a reminder is showing | Dismiss the reminder (no recording starts). |
+| **⚙ (top right)** | Settings: system volume, theme color, exit the kiosk. |
+
+The RGB LED blinks slowly while idle, blinks fast while a reminder is waiting, and stays lit while you hold the button.
 
 ## Credits
 Made by a small team at [Google Creative Lab](https://github.com/googlecreativelab):

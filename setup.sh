@@ -28,6 +28,11 @@ PIP_CONFIG_FILE=/dev/null pip install --retries 8 --timeout 120 --resume-retries
     --index-url "${TRANSLATOR_PYPI_INDEX_URL:-https://pypi.org/simple/}" \
     -r backend/requirements.txt
 
+if [ "${1:-}" = "--dev" ]; then
+    echo "Installing development requirements..."
+    pip install -r backend/requirements-dev.txt
+fi
+
 echo "========================================="
 echo "Setup complete!"
 echo "Run ./download_model.sh to download the model."

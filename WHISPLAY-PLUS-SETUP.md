@@ -75,11 +75,13 @@ To open the translator automatically at boot, enable **Desktop Auto Login** in t
 sudo reboot
 ```
 
+Next, connect Google Calendar by following [Connect Google Calendar](README.md#connect-google-calendar) in the README. The Pi needs Wi-Fi for calendar data.
+
 ## 6. Verify the installation and troubleshoot
 
 Choose **Exit App** in Settings or close the kiosk window to stop the translator, release its audio and GPIO resources, and turn off the status LED. Open **Whisplay Translator** from the desktop to start it again. Raspberry Pi OS may ask for administrator authentication to start the system service.
 
-On first startup, the service loads Gemma and may download the Chinese and English speech models. Once `http://127.0.0.1:3000/` opens on the Pi, select **Chinese** and **English**. Hold the **physical button on the Whisplay Plus**, say a sentence, then release the button. The UI should show the transcript and translation, and the speaker should read the translation aloud. The RGB LED blinks while idle and stays lit while you hold the button. Other languages may require an internet connection the first time you use them.
+On first startup, the service loads Gemma and may download the English speech models. Once `http://127.0.0.1:3000/` opens on the Pi, it shows the clock and today's events. Hold the **physical button on the Whisplay Plus**, say "what's on tomorrow?", then release the button. The UI should show what you said and the answer, and the speaker should read the answer aloud. To check reminders, say "add test today at" a time about 12 minutes from now: about 2 minutes later the device chimes, speaks the reminder and blinks the LED fast until you press the button. The RGB LED blinks slowly while idle and stays lit while you hold the button.
 
 ```bash
 systemctl status --no-pager gemma-translator.service
@@ -93,6 +95,8 @@ curl -fsS http://127.0.0.1:3000/api/hardware
 | Microphone or speaker does not work | Use `arecord -l`, `aplay -l`, and the official demo to check capture and playback. If deployment ran before the Whisplay card was detected, get the driver working and rerun `./deploy-whisplay-plus.sh`. If several audio devices are available, select Whisplay for input and output in the desktop audio settings. |
 | Battery level is unavailable | Check `pisugar-server` and run `sudo i2cdetect -y 1` to look for the PiSugar 3 Plus at `0x57` and `0x68`. A driver-controlled address may appear as `UU`. If I²C is disabled, enable it in `sudo raspi-config`. If the addresses are still missing, power off and check whether the pogo pins make contact under the Pi. |
 | Chromium does not open in kiosk mode | From a terminal in the local desktop session, run `bash "$HOME/whisplay-gemma-translator/deploy/whisplay_kiosk.sh" --start-service` and check `/tmp/whisplay-chromium.log`. The autostart entry assumes UID `1000`. If `id -u` shows a different UID, update `/run/user/1000` in `~/.config/autostart/whisplay-translator-kiosk.desktop` to match. |
+| Screen says "Not connected — run calendar_auth.py" | No Google token yet, or it was revoked or expired. Run `venv/bin/python backend/calendar_auth.py` again (see the README), then restart the service. If it happens every week, the OAuth app is still in *Testing*: publish it and sign in again. |
+| Screen says "Offline" | The Pi can't reach Google. Check Wi-Fi. Reminders for already-fetched events still fire. |
 | Physical button does not respond | Check that `/api/hardware` reports `ready: true` and `stale: false`. `buttonPressed` should become `true` while you hold the button. The startup script for `gemma-translator.service` runs the GPIO bridge. The default button pin is physical pin 11 (BCM GPIO17), and the RGB LED uses physical pins 22, 18, and 16 (BCM GPIO25, 24, and 23). If your board revision uses different pins, confirm them in the official documentation, edit `/etc/default/whisplay-plus-gpio`, and run `sudo systemctl restart gemma-translator.service`. |
 
 To shut down, run `sudo poweroff` and wait for the Pi to halt before turning off the battery output. If the PiSugar keeps supplying power after shutdown, check whether Power Manager can read the battery. [PiSugar shutdown troubleshooting](https://docs.pisugar.com/docs/product-wiki/battery/faq)
