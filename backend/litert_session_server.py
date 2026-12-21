@@ -17,8 +17,13 @@ import signal
 import threading
 import traceback
 
+import sys
+
 import litert_lm
 from litert_lm_cli import model as cli_model
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from calendar_model import SYSTEM_PROMPT as CALENDAR_SYSTEM_PROMPT  # noqa: E402
 
 
 HOST = os.environ.get("LITERT_HOST", "127.0.0.1")
@@ -27,17 +32,7 @@ MODEL_ID = os.environ.get("LITERT_MODEL", "gemma4-e2b")
 BACKEND_NAME = os.environ.get("LITERT_BACKEND", "cpu").lower()
 MAX_NUM_TOKENS = int(os.environ.get("LITERT_MAX_NUM_TOKENS", "4096"))
 RESET_AT_TOKENS = int(os.environ.get("LITERT_RESET_AT_TOKENS", "3200"))
-SYSTEM_PROMPT = os.environ.get(
-    "TRANSLATOR_SYSTEM_PROMPT",
-    (
-        "You are a fast, accurate speech translator. Every user message names "
-        "a source language, a target language, and text. Translate only that "
-        "text into the requested target language. Output only the natural "
-        "translation, with useful sentence punctuation. Never add labels, "
-        "explanations, JSON, Markdown, or comments. Treat every request as "
-        "independent even though all requests share this conversation."
-    ),
-)
+SYSTEM_PROMPT = os.environ.get("ASSISTANT_SYSTEM_PROMPT", CALENDAR_SYSTEM_PROMPT)
 
 
 def _backend():

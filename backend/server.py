@@ -34,6 +34,11 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 from collections import OrderedDict
+from datetime import datetime
+
+from calendar_assistant import answer as answer_calendar_request
+from calendar_service import DEFAULT_TOKEN_PATH, CalendarService, calendar_ids_from_env
+from reminders import ReminderScheduler
 
 # Multilingual STT via Moonshine.
 # Language is fixed at recognizer construction, so we lazily build (and cache) one
@@ -300,6 +305,27 @@ def language_status_payload():
 
 HOST = os.environ.get("TRANSLATOR_HOST", "0.0.0.0")
 PORT = int(os.environ.get("TRANSLATOR_PORT", "3000"))
+
+
+LLM_URL = f"http://127.0.0.1:{os.environ.get('LITERT_PORT', '9379')}/v1/chat/completions"
+LLM_MODEL = os.environ.get("LITERT_MODEL", "gemma4-e2b")
+CALENDAR_SERVICE = None
+SCHEDULER = None
+
+
+def llm_complete(prompt):
+    payload = json.dumps({
+        "model": LLM_MODEL,
+        "messages": [{"role": "user", "content": prompt}],
+        "stream": False,
+        "temperature": 0,
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        LLM_URL, data=payload, method="POST", headers={"Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(req, timeout=60) as response:
+        data = json.loads(response.read().decode("utf-8"))
+    return data["choices"][0]["message"]["content"]
 
 
 def is_local_client(client_address):
@@ -675,6 +701,54 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(str(e).encode('utf-8'))
 
+    def _send_json(self, status, payload):
+        body = json.dumps(payload).encode('utf-8')
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json(self):
+        content_length = int(self.headers.get('Content-Length', 0))
+        body = self.rfile.read(content_length) if content_length > 0 else b''
+        return json.loads(body.decode('utf-8')) if body else {}
+
+    def _allow_local_only(self):
+        # The calendar holds personal data: serve it to the kiosk browser only.
+        if (not is_local_client(self.client_address)
+                or self.headers.get('Sec-Fetch-Site') in ('same-site', 'cross-site')):
+            self._send_json(403, {"error": "Calendar is only available on the device"})
+            return False
+        return True
+
+    def handle_calendar(self):
+        if not self._allow_local_only():
+            return
+        path = self.path.split('?', 1)[0]
+        try:
+            if path == '/api/calendar/agenda' and self.command == 'GET':
+                self._send_json(200, SCHEDULER.agenda())
+            elif path == '/api/calendar/ask' and self.command == 'POST':
+                data = self._read_json()
+                text = data.get('text') if isinstance(data.get('text'), str) else ''
+                result = answer_calendar_request(
+                    text, datetime.now().astimezone(), llm_complete, CALENDAR_SERVICE, SCHEDULER
+                )
+                print(f"[Calendar] {text!r} -> {result['reply']!r}", flush=True)
+                self._send_json(200, result)
+            elif path == '/api/reminders' and self.command == 'GET':
+                self._send_json(200, {"pending": SCHEDULER.pending()})
+            elif path == '/api/reminders/dismiss' and self.command == 'POST':
+                ids = self._read_json().get('ids')
+                SCHEDULER.dismiss(ids if isinstance(ids, list) else None)
+                self._send_json(200, {"status": "ok"})
+            else:
+                self._send_json(404, {"error": "Not found"})
+        except Exception as e:
+            traceback.print_exc()
+            self._send_json(500, {"error": str(e)})
+
     def handle_kiosk_exit(self):
         if (not is_local_client(self.client_address)
                 or self.headers.get('Sec-Fetch-Site') in ('same-site', 'cross-site')):
@@ -713,6 +787,9 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
         if self.path.startswith('/api/kiosk/exit'):
             self.handle_kiosk_exit()
             return
+        if self.path.startswith('/api/calendar/') or self.path.startswith('/api/reminders'):
+            self.handle_calendar()
+            return
         
         self.send_response(404)
         self.end_headers()
@@ -731,6 +808,9 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
             return
         if self.path.startswith('/api/hardware'):
             self.handle_hardware()
+            return
+        if self.path.startswith('/api/calendar/') or self.path.startswith('/api/reminders'):
+            self.handle_calendar()
             return
         if self.path.startswith('/api/languages'):
             self.handle_languages()
@@ -809,7 +889,7 @@ if __name__ == '__main__':
     use_ssl = os.path.exists('cert.pem') and os.path.exists('key.pem')
 
     preload_languages = []
-    for language in os.environ.get("TRANSLATOR_PRELOAD_LANGUAGES", "zh,en").split(','):
+    for language in os.environ.get("TRANSLATOR_PRELOAD_LANGUAGES", "en").split(','):
         language = language.strip().lower()
         if language in LANGUAGE_LABELS and language not in preload_languages:
             preload_languages.append(language)
@@ -830,6 +910,15 @@ if __name__ == '__main__':
         prepare_languages_background(preload_languages)
         print("[Prewarm] Resident speech models ready.", flush=True)
 
+    CALENDAR_SERVICE = CalendarService(DEFAULT_TOKEN_PATH, calendar_ids_from_env())
+    SCHEDULER = ReminderScheduler(
+        CALENDAR_SERVICE,
+        lead_minutes=int(os.environ.get("REMINDER_LEAD_MINUTES", "10")),
+    )
+    threading.Thread(
+        target=SCHEDULER.run_forever, args=(threading.Event(),), daemon=True
+    ).start()
+
     with socketserver.ThreadingTCPServer((HOST, PORT), ProxyHTTPRequestHandler) as httpd:
         if use_ssl:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -838,7 +927,7 @@ if __name__ == '__main__':
 
         protocol = "https" if use_ssl else "http"
         print(f"===========================================================")
-        print(f"Gemma Translator running at:")
+        print(f"Calendar Assistant running at:")
         print(f"👉 {protocol}://localhost:{PORT}")
         if HOST not in ('127.0.0.1', 'localhost', '::1') and local_ip != "localhost":
             print(f"👉 {protocol}://{local_ip}:{PORT} (Local Network)")

@@ -32,6 +32,7 @@ _TIME_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
 
 SYSTEM_PROMPT = """You turn spoken calendar requests into exactly one JSON object.
 Output JSON only, with no other text.
+Treat every request as independent, even though requests share this conversation.
 
 Shapes:
 {"action":"query","day":D,"part":P}
